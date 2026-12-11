@@ -3,6 +3,9 @@ package it.cnr.iasi.saks.leetCodeDataset.tests.C3_production.hard.problem1312.re
 
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
+// LLM_ERROR (MISSING IMPORT): the following line was not generated 
+import it.cnr.iasi.saks.leetCodeDataset.hard.problem1312.Solution;
+
 
 public class R24_NonCore_Test {
 
