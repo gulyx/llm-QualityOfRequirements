@@ -8,6 +8,8 @@ After each class:
     - the JaCoCo CSV report is moved to <out_dir>/jacoco_<test_class>.csv
     - the test counts are read from target/surefire-reports and appended
       to <out_dir>/testReport.csv
+    - the status of each test method is read from target/surefire-reports and
+      appended to <out_dir>/testReportDetailed.csv
 
 Expected JSON format: a list of objects, each with a "test_class" field:
     [
@@ -31,6 +33,7 @@ import xml.etree.ElementTree as ET
 
 
 TEST_REPORT_HEADER = ["test_class", "total", "passed", "errors", "failures", "skipped"]
+DETAILED_REPORT_HEADER = ["test_class", "test_method", "status"]
 
 
 def load_test_classes(json_path):
@@ -57,13 +60,17 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd).returncode
 
 
+def surefire_xml_files(project_dir):
+    reports_dir = os.path.join(project_dir, "target", "surefire-reports")
+    return glob.glob(os.path.join(reports_dir, "TEST-*.xml"))
+
+
 def read_surefire_counts(project_dir):
     """
     Sum the test counts of all Surefire XML reports in target/surefire-reports.
     Returns a dict with total, errors, failures, skipped, or None if no report exists.
     """
-    reports_dir = os.path.join(project_dir, "target", "surefire-reports")
-    xml_files = glob.glob(os.path.join(reports_dir, "TEST-*.xml"))
+    xml_files = surefire_xml_files(project_dir)
 
     if not xml_files:
         return None
@@ -78,6 +85,35 @@ def read_surefire_counts(project_dir):
             counts["skipped"] += int(suite.get("skipped", 0))
 
     return counts
+
+
+def read_surefire_details(project_dir):
+    """
+    Return one [test_class, test_method, status] row per test case found in the
+    Surefire XML reports. Status is one of: passed, failed, error, skipped.
+
+    # TODO: further improvements needed in case of parametrized tests.
+    # Their method names may include indices or parameters (e.g. "test[1]"),
+    # so each invocation is reported as a separate row without grouping.
+    """
+    rows = []
+    for xml_file in surefire_xml_files(project_dir):
+        root = ET.parse(xml_file).getroot()
+        for case in root.iter("testcase"):
+            child_tags = {child.tag for child in case}
+
+            if "error" in child_tags:
+                status = "error"
+            elif "failure" in child_tags:
+                status = "failed"
+            elif "skipped" in child_tags:
+                status = "skipped"
+            else:
+                status = "passed"
+
+            rows.append([case.get("classname", ""), case.get("name", ""), status])
+
+    return rows
 
 
 def main():
@@ -116,10 +152,13 @@ def main():
 
     jacoco_csv_src = os.path.join(project_dir, "target", "site", "jacoco", "jacoco.csv")
     test_report_path = os.path.join(out_dir, "testReport.csv")
+    detailed_report_path = os.path.join(out_dir, "testReportDetailed.csv")
 
-    # Start a new testReport.csv for this run, with its header
+    # Start new report files for this run, with their headers
     with open(test_report_path, "w", newline="", encoding="utf-8") as f:
         csv.writer(f).writerow(TEST_REPORT_HEADER)
+    with open(detailed_report_path, "w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerow(DETAILED_REPORT_HEADER)
 
     failed = []
     for test_class in test_classes:
@@ -141,6 +180,11 @@ def main():
         with open(test_report_path, "a", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow(row)
 
+        # Status of each test method of this class
+        details = read_surefire_details(project_dir)
+        with open(detailed_report_path, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows(details)
+
         # JaCoCo CSV report
         if os.path.isfile(jacoco_csv_src):
             csv_dst = os.path.join(out_dir, f"jacoco_{test_class}.csv")
@@ -158,6 +202,7 @@ def main():
     print(f"Test classes executed: {len(test_classes)}")
     print(f"Test classes with errors: {len(failed)}" + (f" ({', '.join(failed)})" if failed else ""))
     print(f"Test report: {test_report_path}")
+    print(f"Detailed test report: {detailed_report_path}")
     print(f"Results directory: {out_dir}")
 
     sys.exit(1 if failed else 0)
